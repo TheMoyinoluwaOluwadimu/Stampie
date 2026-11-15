@@ -20,7 +20,7 @@ input[type=range]:active::-webkit-slider-thumb{transform:scale(1.25)}
 input[type=range]::-moz-range-thumb{transition:transform .15s var(--ease)}
 input[type=range]:active::-moz-range-thumb{transform:scale(1.25)}
 
-button,select,input[type=color],.drop{transition:border-color .15s,transform .15s var(--ease),background-color .2s,box-shadow .2s,color .15s}
+button,select,input[type=color],.image-upload-area{transition:border-color .15s,transform .15s var(--ease),background-color .2s,box-shadow .2s,color .15s}
 button:active:not(:disabled){transform:scale(.96)}
 button:hover:not(:disabled),select:hover,input[type=color]:hover{box-shadow:0 2px 8px #0000001a}
 :focus-visible{outline:2px solid var(--ac);outline-offset:2px}
@@ -31,7 +31,7 @@ button:hover:not(:disabled),select:hover,input[type=color]:hover{box-shadow:0 2p
 .pal:hover .dots i:nth-child(1){transform:translateX(-2px)}
 .pal:hover .dots i:nth-child(3){transform:translateX(2px)}
 .pal:hover .dots i:nth-child(4){transform:translateX(4px)}
-.drop.over{border-color:var(--ac);color:var(--tx);background:color-mix(in srgb,var(--ac) 8%,transparent);transform:scale(1.02)}
+.image-upload-area.over{border-color:var(--ac);color:var(--tx);background:color-mix(in srgb,var(--ac) 8%,transparent);transform:scale(1.02)}
 .chk input{transition:transform .15s var(--ease)}
 .chk input:active{transform:scale(.85)}
 .dl.ok{background:var(--ac);color:#fff;border-color:var(--ac);animation:pop .4s var(--ease)}

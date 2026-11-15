@@ -101,6 +101,7 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [scope, setScope] = useState('art')
   const [fmt, setFmt] = useState('PNG')
+  const [showBackground, setShowBackground] = useState(true)
   const [saved, setSaved] = useState(false)
   const [over, setOver] = useState(false)
   const set = (k, v) => setP((o) => ({ ...o, [k]: v }))
@@ -167,7 +168,7 @@ export default function App() {
       <aside className="panel side left">
         <h1>Stampie</h1>
         <p className="s">Turn any image into a wavy engraved line print with a colour blend.</p>
-        <label className={'drop' + (over ? ' over' : '')} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); load(e.dataTransfer.files[0]) }}>
+        <label className={'image-upload-area' + (over ? ' over' : '')} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); load(e.dataTransfer.files[0]) }}>
           Tap to choose an image, or drop one here
           <input type="file" accept="image/*" hidden onChange={(e) => load(e.target.files[0])} />
         </label>
@@ -210,11 +211,24 @@ export default function App() {
       </aside>
 
       <main className="stage">
-        <Preview source={res?.poster.canvas} label="Poster preview" busy={busy} ratio={W / H} />
-        <span className="hint">Poster preview ({W}×{H} base size)</span>
-        <h2>Art only (transparent)</h2>
-        <div className="chk-bg"><Preview source={res?.crop} label="Art only" busy={busy} ratio={0.8} art /></div>
-        <span className="hint">The checkerboard is only a preview and is not saved.</span>
+        <label className="chk preview-toggle">
+          <input type="checkbox" checked={showBackground} onChange={(e) => setShowBackground(e.target.checked)} />
+          Show background
+        </label>
+        <div className={showBackground ? '' : 'chk-bg'}>
+          <Preview
+            source={showBackground ? res?.poster.canvas : res?.crop}
+            label={showBackground ? 'Poster preview' : 'Art only, transparent background'}
+            busy={busy}
+            ratio={showBackground ? W / H : 0.8}
+            art={!showBackground}
+          />
+        </div>
+        <span className="hint">
+          {showBackground
+            ? `Poster preview (${W}×${H} base size)`
+            : 'Art only; checkerboard indicates transparency and is not saved.'}
+        </span>
       </main>
 
       <aside className="panel side right">
