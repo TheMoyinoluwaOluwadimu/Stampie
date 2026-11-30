@@ -4,7 +4,7 @@ import { AsciiReveal, AsciiSkeleton } from 'ascii-reveal'
 import './motion.css'
 import { renderAsync } from './renderClient.js'
 import { FONTS, LAYOUTS } from './text.js'
-import { PALETTES, DEFAULTS, W, H, render, cropArt, buildSVG, demoImage } from './engine.js'
+import { PALETTES, DEFAULTS, W, H, render, cropArt, buildSVG } from './engine.js'
 
 function Tip({ text, title }) {
   const [pos, setPos] = useState(null)
@@ -52,6 +52,7 @@ const SCHEMATIC = {
   classic: [<rect key="a" x="4" y="11" width="22" height="17" className="art" />, bar(4, 4, 10, 2), bar(4, 7, 7, 1.2), bar(19, 4, 7, 4), bar(4, 31, 9, 2)],
   tabs: [<rect key="a" x="3" y="3" width="24" height="32" className="art" />, bar(3, 3, 11, 5), bar(17, 29, 10, 6)],
   modern: [<rect key="a" x="4" y="11" width="22" height="15" className="art" />, bar(4, 4, 12, 2.5), bar(4, 7.5, 8, 1.2), bar(4, 29, 12, 6), bar(19, 32, 7, 1.5)],
+  inside: [<rect key="a" x="4" y="4" width="22" height="30" className="art" />, bar(6, 7, 8, 2), bar(6, 10, 6, 1.2), bar(20, 7, 5, 2), bar(5, 17, 1, 7), bar(25, 17, 1, 7), bar(17, 30, 8, 2)],
 }
 function Schematic({ id }) {
   return (
@@ -103,10 +104,9 @@ export default function App() {
   const [fmt, setFmt] = useState('PNG')
   const [showBackground, setShowBackground] = useState(true)
   const [saved, setSaved] = useState(false)
-  const [over, setOver] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
+  const fileInput = useRef(null)
   const set = (k, v) => setP((o) => ({ ...o, [k]: v }))
-
-  useEffect(() => { demoImage().then(setImg) }, [])
 
   useEffect(() => {
     if (!img) return
@@ -141,6 +141,25 @@ export default function App() {
     i.src = url
   }
 
+  const chooseImage = () => fileInput.current?.click()
+  const handleImageChange = (e) => {
+    load(e.target.files[0])
+    e.target.value = ''
+  }
+
+  const handleDragOver = (e) => {
+    e.preventDefault()
+    if (Array.from(e.dataTransfer.types).includes('Files')) setDragOver(true)
+  }
+  const handleDragLeave = (e) => {
+    if (!e.currentTarget.contains(e.relatedTarget)) setDragOver(false)
+  }
+  const handleDrop = (e) => {
+    e.preventDefault()
+    setDragOver(false)
+    load(e.dataTransfer.files[0])
+  }
+
   const download = async () => {
     if (!res || res.draft) return
     setSaved(true); setTimeout(() => setSaved(false), 1600)
@@ -168,10 +187,10 @@ export default function App() {
       <aside className="panel side left">
         <h1>Stampie</h1>
         <p className="s">Turn any image into a wavy engraved line print with a colour blend.</p>
-        <label className={'image-upload-area' + (over ? ' over' : '')} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); load(e.dataTransfer.files[0]) }}>
-          Tap to choose an image, or drop one here
-          <input type="file" accept="image/*" hidden onChange={(e) => load(e.target.files[0])} />
-        </label>
+        <input ref={fileInput} type="file" accept="image/*" hidden onChange={handleImageChange} />
+        {img && (
+          <button type="button" className="replace-image" onClick={chooseImage}>Replace image</button>
+        )}
 
         <h2>Lines and halftone</h2>
         <Slider label="Line spacing (lower = finer)" tip="Distance between lines. Lower numbers give finer, more detailed lines but take longer to render." k="sp" p={p} set={set} min={1.5} max={14} step={0.5} />
@@ -210,25 +229,37 @@ export default function App() {
 
       </aside>
 
-      <main className="stage">
+      <main className={'stage' + (dragOver ? ' drag-over' : '')} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
         <label className="chk preview-toggle">
           <input type="checkbox" checked={showBackground} onChange={(e) => setShowBackground(e.target.checked)} />
           Show background
         </label>
-        <div className={showBackground ? '' : 'chk-bg'}>
-          <Preview
-            source={showBackground ? res?.poster.canvas : res?.crop}
-            label={showBackground ? 'Poster preview' : 'Art only, transparent background'}
-            busy={busy}
-            ratio={showBackground ? W / H : 0.8}
-            art={!showBackground}
-          />
-        </div>
-        <span className="hint">
-          {showBackground
-            ? `Poster preview (${W}×${H} base size)`
-            : 'Art only; checkerboard indicates transparency and is not saved.'}
-        </span>
+        {img ? (
+          <>
+            <div className={showBackground ? '' : 'chk-bg'}>
+              <Preview
+                source={showBackground ? res?.poster.canvas : res?.crop}
+                label={showBackground ? 'Poster preview' : 'Art only, transparent background'}
+                busy={busy}
+                ratio={showBackground ? W / H : 0.8}
+                art={!showBackground}
+              />
+            </div>
+            <span className="hint">
+              {showBackground
+                ? `Poster preview (${W}×${H} base size)`
+                : 'Art only; checkerboard indicates transparency and is not saved.'}
+            </span>
+          </>
+        ) : (
+          <div className="upload-empty">
+            <button type="button" className="upload-primary" onClick={chooseImage}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 14v5h14v-5" /></svg>
+              Upload image
+            </button>
+            <p>Click to choose an image, or drag and drop one here</p>
+          </div>
+        )}
       </main>
 
       <aside className="panel side right">
@@ -249,7 +280,7 @@ export default function App() {
         </div>
         <Slider label="Photo tint (colour blend)" tip="Fades a colour version of your photo in under the lines. 0 is lines only, higher adds more colour blend." k="tint" p={p} set={set} min={0} max={100} />
 
-        <h2>Text<Tip title="Text" text="Add a title, value or caption to your stamp. Each layout makes room for the text around the picture, so the art is never covered." /></h2>
+        <h2>Text<Tip title="Text" text="Add text to your stamp. Most layouts reserve space around the picture; Inside frame overlays text directly on the artwork." /></h2>
         <div className="opts lay">
           {Object.entries(LAYOUTS).map(([id, l]) => (
             <button key={id} className={'opt' + (p.lay === id ? ' on' : '')} aria-pressed={p.lay === id} onClick={() => set('lay', id)}>
@@ -271,7 +302,8 @@ export default function App() {
                 <input type="text" value={p[k]} maxLength={40} onChange={(e) => set(k, e.target.value)} />
               </label>
             ))}
-            <Slider label="Text size" tip="Scales all the text. The layout makes more or less room around the picture to match." k="tz" p={p} set={set} min={60} max={160} />
+            {p.lay === 'inside' && <Slider label="Text padding" tip="Distance from the frame edge. Increase it to move the text inward." k="tpad" p={p} set={set} min={16} max={96} step={2} />}
+            <Slider label="Text size" tip="Scales all the text; placement depends on the selected layout." k="tz" p={p} set={set} min={60} max={160} />
             <div className="cols"><ColorField label="Text colour" tip="Colour of the stamp text." k="tc" p={p} set={set} /></div>
           </>
         )}

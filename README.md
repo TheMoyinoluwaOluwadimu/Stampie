@@ -8,6 +8,7 @@ Turn any image into an engraved, wavy-line print with a colour blend, in the sty
 - Curve styles: Wave, Ripple, Flowing, Straight, plus amount, frequency, tilt and angle controls
 - Colour blend between line shadows and highlights, paper and background colours, optional photo tint
 - Optional stamp frame with perforated edges
+- Text layouts including caption, classic, modern, corner tabs and in-frame overlays
 - Export as PNG, SVG (true vector), WebP or JPG, as art only (transparent) or as a full poster
 
 ## Run it

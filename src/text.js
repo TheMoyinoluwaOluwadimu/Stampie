@@ -17,11 +17,13 @@ export const LAYOUTS = {
   classic: { label: 'Classic', fields: [['t1', 'Title'], ['t2', 'Subtitle'], ['t3', 'Value'], ['t4', 'Footer']] },
   tabs: { label: 'Corner tabs', fields: [['t1', 'Top-left tab'], ['t3', 'Bottom-right tab']] },
   modern: { label: 'Modern', fields: [['t1', 'Heading'], ['t2', 'Subheading'], ['t3', 'Big value'], ['t4', 'Footer']] },
+  inside: { label: 'Inside frame', fields: [['t5', 'Title'], ['t6', 'Subtitle'], ['t7', 'Stamp value'], ['t8', 'Left edge text'], ['t9', 'Right edge text'], ['t10', 'Footer']] },
 }
 
 export const TEXT_DEFAULTS = {
-  lay: 'none', fnt: 'serif', tz: 100, tc: '#16181f',
+  lay: 'none', fnt: 'serif', tz: 100, tpad: 32, tc: '#16181f',
   t1: 'Lisbon', t2: 'City of seven hills', t3: '100', t4: 'Portugal 2026',
+  t5: 'Kanpur', t6: 'कानपुर', t7: '25 paise', t8: 'POSTAGE', t9: 'POSTAGE', t10: 'INDIA',
 }
 
 // Base font sizes (px at poster scale) per layout and field, multiplied by the text size slider.
@@ -30,6 +32,7 @@ const SIZES = {
   classic: { t1: 34, t2: 18, t3: 60, t4: 26 },
   tabs: { t1: 44, t3: 40 },
   modern: { t1: 40, t2: 20, t3: 96, t4: 22 },
+  inside: { t5: 52, t6: 28, t7: 38, t8: 17, t9: 17, t10: 25 },
 }
 const PAD = 76 // breathing room above and below the text inside its zone
 
@@ -116,6 +119,25 @@ export function layoutText(ctx, p, M, B) {
       items.push({ t: l.t, size: l.size, x: x + px, y: y + py + l.size * 0.8, anchor: 'start' })
     }
     tab('t1', false); tab('t3', true)
+  } else if (p.lay === 'inside') {
+    const pad = p.tpad
+    const title = line('t5', M.w * 0.58)
+    const subtitle = line('t6', M.w * 0.58)
+    const value = line('t7', M.w * 0.3)
+    const left = line('t8', M.h2 * 0.5)
+    const right = line('t9', M.h2 * 0.5)
+    const footer = line('t10', M.w * 0.42)
+    let y = M.oy + pad
+    for (const l of [title, subtitle]) {
+      if (!l) continue
+      y += l.size * 0.8
+      items.push({ t: l.t, size: l.size, x: M.ox + pad, y, anchor: 'start' })
+      y += l.size * 0.3 + gap
+    }
+    if (value) items.push({ t: value.t, size: value.size, x: M.ox + M.w - pad, y: M.oy + pad + value.size * 0.8, anchor: 'end' })
+    if (left) items.push({ t: left.t, size: left.size, x: M.ox + pad, y: M.oy + M.h2 / 2, anchor: 'middle', rotate: -Math.PI / 2 })
+    if (right) items.push({ t: right.t, size: right.size, x: M.ox + M.w - pad, y: M.oy + M.h2 / 2, anchor: 'middle', rotate: Math.PI / 2 })
+    if (footer) items.push({ t: footer.t, size: footer.size, x: M.ox + M.w - pad, y: M.oy + M.h2 - pad, anchor: 'end' })
   }
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'
   return { F, color: p.tc, items, plates }
@@ -130,7 +152,13 @@ export function drawText(ctx, T) {
     ctx.font = `${T.F.weight} ${i.size}px ${T.F.family}`
     if ('letterSpacing' in ctx) ctx.letterSpacing = T.F.track * i.size + 'px'
     ctx.textAlign = i.anchor === 'middle' ? 'center' : i.anchor === 'end' ? 'right' : 'left'
-    ctx.fillText(i.t, i.x, i.y)
+    if (i.rotate) {
+      ctx.save()
+      ctx.translate(i.x, i.y)
+      ctx.rotate(i.rotate)
+      ctx.fillText(i.t, 0, 0)
+      ctx.restore()
+    } else ctx.fillText(i.t, i.x, i.y)
   }
   ctx.textAlign = 'left'
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'
@@ -142,5 +170,9 @@ const r1 = (n) => Math.round(n * 10) / 10
 export function svgText(T) {
   if (!T) return ''
   return T.plates.map((r) => `<rect x="${r1(r.x)}" y="${r1(r.y)}" width="${r1(r.w)}" height="${r1(r.h)}" fill="${r.c}"/>`).join('') +
-    T.items.map((i) => `<text x="${r1(i.x)}" y="${r1(i.y)}" font-family="${T.F.family}" font-weight="${T.F.weight}" font-size="${r1(i.size)}" letter-spacing="${r1(T.F.track * i.size)}" text-anchor="${i.anchor}" fill="${T.color}">${esc(i.t)}</text>`).join('')
+    T.items.map((i) => {
+      const x = r1(i.x), y = r1(i.y)
+      const transform = i.rotate ? ` transform="rotate(${r1((i.rotate * 180) / Math.PI)} ${x} ${y})"` : ''
+      return `<text x="${x}" y="${y}"${transform} font-family="${T.F.family}" font-weight="${T.F.weight}" font-size="${r1(i.size)}" letter-spacing="${r1(T.F.track * i.size)}" text-anchor="${i.anchor}" fill="${T.color}">${esc(i.t)}</text>`
+    }).join('')
 }
