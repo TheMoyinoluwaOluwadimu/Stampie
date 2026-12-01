@@ -35,7 +35,7 @@ export const DEFAULTS = {
   tint: 12, sp: 3.5, wt: 100, dt: 60, am: 5, fr: 70, tl: 30, wp: 70, an: 0,
   dotSize: 70, dotSpacing: 40, dotShape: 'round', halftoneContrast: 50,
   texture: false, grainAmount: 32, grainSize: 40, inkRoughness: 24, paperTexture: 28, noiseSeed: NOISE_SEED_DEFAULT,
-  paletteEnabled: false, paletteApplies: 'paper', paperOverride: false,
+  paletteEnabled: false, paletteApplies: 'paper', paletteName: 'Cobalt', paperOverride: false,
   effectStrength: 100, blendMode: 'multiply', noiseBlendMode: 'overlay', effectColor: 'auto', originalOpacity: 100,
   br: 0, co: 130, inv: false, frame: true, quality: 2, np: false, cs: 'wave',
   ...TEXT_DEFAULTS,
@@ -289,28 +289,14 @@ function renderEngraved(img, p, transparent) {
     L[i] = p.inv ? 1 - l : l
   }
 
-  // Colour-blend photo tint under the lines
-  let tintURL = null, tintSrc = null
-  if (p.tint > 0) {
-    const id = tc.createImageData(nw, nh)
-    for (let i = 0; i < L.length; i++) {
-      const c = mix(s, h, L[i])
-      id.data[i * 4] = c[0]; id.data[i * 4 + 1] = c[1]; id.data[i * 4 + 2] = c[2]; id.data[i * 4 + 3] = 255
-    }
-    tc.putImageData(id, 0, 0)
-    if (t.toDataURL) tintURL = t.toDataURL('image/jpeg', 0.85)
-    else tintSrc = t // worker: the page encodes it
-    ctx.globalAlpha = meta.tint
-    ctx.drawImage(t, ox, oy, w, h2)
-    ctx.globalAlpha = 1
-  }
-
   // Lines
   const sp = p.sp, wt = p.wt / 100, am = p.am, fr = p.fr / 1000, tl = p.tl / 1000
   const wp = (p.wp / 100) * sp, a = meta.a, ca = Math.cos(a), sa = Math.sin(a)
   const dg = Math.hypot(w, h2) / 2 + 30
-  const paths = new Array(NB).fill('')
-  const step = Math.min(1.5, Math.max(0.75, sp * 0.3)), mg = 2
+  const isEngraved = p.style === 'engraved'
+  const paths = new Array(isEngraved ? 1 : NB).fill('')
+  const step = isEngraved ? Math.min(1, 2 / S, Math.max(0.5, sp * 0.2)) : Math.min(1.5, Math.max(0.75, sp * 0.3))
+  const mg = 2
   for (let v = -dg; v <= dg; v += sp) {
     let T = [], B = [], cb = -1, mxw = 0
     const close = () => {
@@ -333,7 +319,7 @@ function renderEngraved(img, p, transparent) {
       else if (p.cs === 'flow') y += am * Math.sin(ph) + am * 2 * Math.sin(u * 0.006 + v * 0.011) + am * Math.cos(u * 0.011 - v * 0.007)
       y += wp * (l - 0.5) * 2 * Math.sin(u * 0.004 + 1)
       const wd = sp * wt * Math.pow(1 - l, 1.1)
-      const b = Math.round(l * (NB - 1))
+      const b = isEngraved ? 0 : Math.round(l * (NB - 1))
       const tp = f(u) + ' ' + f(y - wd / 2), bt = f(u) + ' ' + f(y + wd / 2)
       if (cb < 0) { T = [tp]; B = [bt]; cb = b; mxw = wd }
       else if (b !== cb) { T.push(tp); B.push(bt); close(); T = [tp]; B = [bt]; cb = b; mxw = wd }
@@ -345,20 +331,55 @@ function renderEngraved(img, p, transparent) {
   ctx.save()
   ctx.beginPath(); ctx.rect(ox, oy, w, h2); ctx.clip()
   ctx.translate(ox + w / 2, oy + h2 / 2); ctx.rotate(a)
-  paths.forEach((d2, b) => {
-    if (!d2) return
-    const col = effectInk(p, s, h, b / (NB - 1))
-    colored.push([col, d2])
-    ctx.fillStyle = col
-    ctx.fill(new Path2D(d2))
-  })
+  if (isEngraved) {
+    ctx.fillStyle = '#fff'
+    if (paths[0]) ctx.fill(new Path2D(paths[0]))
+  } else {
+    paths.forEach((d2, b) => {
+      if (!d2) return
+      const col = effectInk(p, s, h, b / (NB - 1))
+      colored.push([col, d2])
+      ctx.fillStyle = col
+      ctx.fill(new Path2D(d2))
+    })
+  }
   ctx.restore()
+
+  if (isEngraved && paths[0]) {
+    const colorMap = mk(nw, nh)
+    const colorCtx = colorMap.getContext('2d')
+    const pixels = colorCtx.createImageData(nw, nh)
+    const photoTint = Math.max(0, Math.min(100, p.tint)) / 100
+    for (let i = 0; i < L.length; i++) {
+      const offset = i * 4
+      const tone = L[i]
+      let inkR, inkG, inkB
+      if (p.effectColor === 'black') inkR = inkG = inkB = 0
+      else if (p.effectColor === 'white') inkR = inkG = inkB = 255
+      else if (p.effectColor === 'palette-shadow') { inkR = s[0]; inkG = s[1]; inkB = s[2] }
+      else {
+        inkR = s[0] + (h[0] - s[0]) * tone
+        inkG = s[1] + (h[1] - s[1]) * tone
+        inkB = s[2] + (h[2] - s[2]) * tone
+      }
+      pixels.data[offset] = inkR + (d[offset] - inkR) * photoTint
+      pixels.data[offset + 1] = inkG + (d[offset + 1] - inkG) * photoTint
+      pixels.data[offset + 2] = inkB + (d[offset + 2] - inkB) * photoTint
+      pixels.data[offset + 3] = 255
+    }
+    colorCtx.putImageData(pixels, 0, 0)
+    ctx.save()
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.globalCompositeOperation = 'source-in'
+    ctx.drawImage(colorMap, ox * S, oy * S, w * S, h2 * S)
+    ctx.restore()
+  }
 
   // Text
   const text = layoutText(ctx, p, meta, bounds)
   if (p.drawLabels !== false) drawText(ctx, text)
 
-  return { canvas: cv, bounds, meta, paths: colored, tint: tintURL, tintSrc, S, text }
+  return { canvas: cv, bounds, meta, paths: colored, tint: null, tintSrc: null, S, text }
 }
 
 function halftoneDotPath(shape, x, y, r) {
@@ -502,33 +523,6 @@ function paperColors(p) {
   return { paper: PAPER_CREAM, border: PAPER_CREAM }
 }
 
-function drawPhotoTint(ctx, img, p, meta, S) {
-  if (!p.paletteEnabled || p.paletteApplies !== 'photo' || p.style === 'none' || p.style === 'noisy' || p.tint <= 0) return
-  const nw = Math.max(1, Math.round(meta.w * S)), nh = Math.max(1, Math.round(meta.h2 * S))
-  const tint = mk(nw, nh)
-  const tintCtx = tint.getContext('2d', { willReadFrequently: true })
-  const cover = Math.max(nw / img.width, nh / img.height)
-  const sw = nw / cover, sh = nh / cover
-  tintCtx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, nw, nh)
-  const image = tintCtx.getImageData(0, 0, nw, nh)
-  const dark = hex(p.c1), light = hex(p.c2)
-  const contrast = p.style === 'halftone' ? p.halftoneContrast / 50 : p.co / 100
-  for (let i = 0; i < image.data.length; i += 4) {
-    let value = (0.299 * image.data[i] + 0.587 * image.data[i + 1] + 0.114 * image.data[i + 2]) / 255
-    value = Math.max(0, Math.min(1, (value - 0.5) * contrast + 0.5 + p.br / 100))
-    if (p.inv) value = 1 - value
-    const color = mix(dark, light, value)
-    image.data[i] = color[0]
-    image.data[i + 1] = color[1]
-    image.data[i + 2] = color[2]
-  }
-  tintCtx.putImageData(image, 0, 0)
-  ctx.save()
-  ctx.globalAlpha = (p.tint / 100) * (p.originalOpacity / 100)
-  ctx.drawImage(tint, meta.ox, meta.oy, meta.w, meta.h2)
-  ctx.restore()
-}
-
 function renderBase(img, p, transparent, meta, bounds, S) {
   const canvas = mk(W * S, H * S)
   const ctx = canvas.getContext('2d')
@@ -557,19 +551,62 @@ function renderBase(img, p, transparent, meta, bounds, S) {
   ctx.globalAlpha = opacity
   ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, meta.ox, meta.oy, meta.w, meta.h2)
   ctx.globalAlpha = 1
-  drawPhotoTint(ctx, img, p, meta, S)
   return { canvas, bounds, meta, S }
 }
 
 function renderEffectLayer(img, p) {
   const renderer = Object.prototype.hasOwnProperty.call(RENDERERS, p.style) ? RENDERERS[p.style] : renderEngraved
-  const effectParams = { ...p, np: true, tint: 0, drawLabels: false }
+  const effectParams = { ...p, np: true, drawLabels: false }
   const res = renderer(img, effectParams, true)
+  if (p.style !== 'noisy' && p.style !== 'engraved' && p.tint > 0) mixEffectPhotoColors(img, res, p.tint)
   if (p.style !== 'noisy' && p.texture && p.grainAmount > 0) {
     res.grainLayer = createNoiseLayer(res.meta, p)
   }
   res.textured = textureEnabled(p) && (p.grainAmount > 0 || p.inkRoughness > 0 || p.paperTexture > 0)
   return res
+}
+
+function mixEffectPhotoColors(img, effect, amount) {
+  const blend = Math.max(0, Math.min(100, amount)) / 100
+  if (blend <= 0) return
+
+  const { meta, S } = effect
+  const photo = mk(W * S, H * S)
+  const ctx = photo.getContext('2d', { willReadFrequently: true })
+  const width = Math.max(1, Math.round(meta.w * S))
+  const height = Math.max(1, Math.round(meta.h2 * S))
+  const cover = Math.max(width / img.width, height / img.height)
+  const sourceWidth = width / cover
+  const sourceHeight = height / cover
+  ctx.setTransform(S, 0, 0, S, 0, 0)
+  ctx.drawImage(
+    img,
+    (img.width - sourceWidth) / 2,
+    (img.height - sourceHeight) / 2,
+    sourceWidth,
+    sourceHeight,
+    meta.ox,
+    meta.oy,
+    meta.w,
+    meta.h2,
+  )
+
+  const x = Math.round(meta.ox * S)
+  const y = Math.round(meta.oy * S)
+  const pixels = ctx.getImageData(x, y, width, height)
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    pixels.data[i] *= 0.84
+    pixels.data[i + 1] *= 0.84
+    pixels.data[i + 2] *= 0.84
+  }
+  ctx.putImageData(pixels, x, y)
+
+  const effectCtx = effect.canvas.getContext('2d')
+  effectCtx.save()
+  effectCtx.globalCompositeOperation = 'source-atop'
+  effectCtx.globalAlpha = blend
+  effectCtx.drawImage(photo, 0, 0)
+  effectCtx.restore()
 }
 
 export function render(img, p, transparent) {

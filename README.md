@@ -6,13 +6,14 @@ Turn any image into a stylized stamp print with engraved lines or a halftone dot
 - Upload or drop any image
 - Select None, Engraved, Halftone, Noisy or Clean effects (Clean currently uses the Engraved renderer)
 - Composite print effects over the original photo with adjustable strength, blend mode and ink colour
-- Optionally apply the selected palette to stamp paper or tint the photo
+- Engraved ink blends smoothly between shadow and highlight colours, with optional per-pixel photo tint and independent original-photo opacity
+- Use Palette to fill line shadow, line highlight, paper and border colours
 - Wavy engraved lines whose thickness follows the image (dark = thick, light = thin)
 - Halftone dot grids with adjustable size, spacing, shape, angle and contrast
 - Noisy applies seeded mid-gray-centered block grain and dust over the untouched photo using Overlay or Soft light; grain amount controls contrast and grain size controls block scale
 - Optional seeded grain overlay for other effects; paper-edge roughness does not modify the effect or perforations
 - Curve styles: Wave, Ripple, Flowing, Straight, plus amount, frequency, tilt and angle controls
-- Palette colours for shadows, highlights, paper and background; optional photo tint
+- Adjustable Photo tint (colour blend), defaulting to 12%
 - Optional stamp frame with perforated edges
 - Text layouts including caption, classic, modern, corner tabs and in-frame overlays
 - Export as PNG, SVG, WebP or JPG, as art only (transparent) or as a full poster; SVG embeds the composed photo/effect to match the preview

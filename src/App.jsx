@@ -107,26 +107,35 @@ function makeNoiseSeed() {
 }
 
 const SETTINGS_KEY = 'stampie-render-settings-v2'
-const hasPhotoTint = (settings) => settings.paletteEnabled && settings.paletteApplies === 'photo'
+const PALETTE_COLOR_KEYS = ['c1', 'c2', 'c3', 'c4', 'c5']
+
+function matchingPalette(settings) {
+  const match = Object.entries(PALETTES).find(([, colors]) =>
+    [colors[0], colors[1], colors[2], colors[3], colors[2]].every((color, index) =>
+      String(settings[PALETTE_COLOR_KEYS[index]]).toLowerCase() === color.toLowerCase()))
+  return match ? match[0] : 'Custom'
+}
 
 function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null')
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return { ...DEFAULTS }
     const settings = { ...DEFAULTS, ...saved }
+    if (saved.effectColor === 'photo-colors') {
+      settings.effectColor = 'auto'
+      settings.tint = saved.colorBlend === undefined ? 100 : saved.colorBlend
+    }
+    delete settings.colorBlend
+    delete settings.activePreset
+    if (typeof saved.paletteName !== 'string') settings.paletteName = matchingPalette(settings)
+    else if (saved.paletteName !== 'Custom' && !Object.prototype.hasOwnProperty.call(PALETTES, saved.paletteName)) settings.paletteName = 'Custom'
     if (!STYLE_OPTIONS.some((style) => style.value === settings.style)) settings.style = 'none'
-    if (!['paper', 'photo'].includes(settings.paletteApplies)) settings.paletteApplies = 'paper'
-    if (settings.style === 'none') settings.paletteApplies = 'paper'
+    settings.paletteApplies = 'paper'
     if (!['multiply', 'overlay', 'soft-light', 'screen', 'normal'].includes(settings.blendMode)) settings.blendMode = 'multiply'
     if (!['overlay', 'soft-light'].includes(settings.noiseBlendMode)) settings.noiseBlendMode = 'overlay'
     if (!['auto', 'black', 'white', 'palette-shadow'].includes(settings.effectColor)) settings.effectColor = 'auto'
     settings.paletteEnabled = Boolean(settings.paletteEnabled)
     settings.texture = Boolean(settings.texture)
-    if (hasPhotoTint(settings) && (settings.style === 'noisy' || settings.texture)) {
-      settings.style = 'none'
-      settings.texture = false
-      settings.paletteApplies = 'paper'
-    }
     settings.paperOverride = Boolean(settings.paperOverride)
     for (const key of ['effectStrength', 'originalOpacity', 'tint', 'grainAmount', 'grainSize', 'inkRoughness', 'paperTexture']) {
       const value = Number(settings[key])
@@ -141,7 +150,6 @@ function loadSettings() {
 
 export default function App() {
   const [p, setP] = useState(loadSettings)
-  const previousEffectRef = useRef(p.style === 'noisy' ? 'none' : p.style)
   const [img, setImg] = useState(null)
   const [res, setRes] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -153,21 +161,18 @@ export default function App() {
   const [saved, setSaved] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState('')
-  const [notice, setNotice] = useState('')
   const [showExportOptions, setShowExportOptions] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const fileInput = useRef(null)
   const hasRenderedRef = useRef(false)
   const lastRenderedImageRef = useRef(null)
-  const noticeTimerRef = useRef(null)
-  const set = (k, v) => setP((o) => ({ ...o, [k]: v }))
-  const showCompatibilityNotice = () => {
-    setNotice('Noisy and Texture are unavailable with Photo tint. Effect reverted and Texture turned off.')
-    window.clearTimeout(noticeTimerRef.current)
-    noticeTimerRef.current = window.setTimeout(() => setNotice(''), 2600)
-  }
-
-  useEffect(() => () => window.clearTimeout(noticeTimerRef.current), [])
+  const set = (k, v) => setP((o) => ({
+    ...o,
+    [k]: v,
+    ...(PALETTE_COLOR_KEYS.includes(k) ? { paletteName: 'Custom' } : {}),
+    ...(k === 'c3' || k === 'c5' ? { paperOverride: true } : {}),
+  }))
+  const startAdjustment = () => setIsAdjusting(true)
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -232,7 +237,6 @@ export default function App() {
     if (!file) return
     hasRenderedRef.current = false
     setP((current) => ({ ...current, style: 'none', paletteEnabled: false, paletteApplies: 'paper' }))
-    previousEffectRef.current = 'none'
     const url = URL.createObjectURL(file)
     const i = new Image()
     i.onload = () => setImg(i)
@@ -241,30 +245,17 @@ export default function App() {
 
   const chooseImage = () => fileInput.current?.click()
   const changeStyle = (style) => {
-    if (style === 'noisy' && hasPhotoTint(p)) return
-    if (style !== 'noisy') previousEffectRef.current = style
     setP((current) => ({
       ...current,
       style,
-      ...(style === 'none' && current.paletteApplies === 'photo' ? { paletteApplies: 'paper' } : {}),
+      ...(style === 'engraved' && current.style === 'none' && current.originalOpacity === 100 ? { originalOpacity: 15 } : {}),
       ...(style === 'halftone' && current.an < 0 ? { an: 0 } : {}),
     }))
   }
   const changePaletteSettings = (updates) => {
-    const proposed = { ...p, ...updates }
-    if (hasPhotoTint(proposed) && (proposed.style === 'noisy' || proposed.texture)) showCompatibilityNotice()
-    setP((current) => {
-      const next = { ...current, ...updates }
-      if (hasPhotoTint(next) && (next.style === 'noisy' || next.texture)) {
-        next.style = previousEffectRef.current === 'noisy' ? 'none' : previousEffectRef.current
-        next.texture = false
-        if (next.style === 'none') next.paletteApplies = 'paper'
-      }
-      return next
-    })
+    setP((current) => ({ ...current, ...updates }))
   }
   const changeTexture = (texture) => {
-    if (texture && hasPhotoTint(p)) return
     set('texture', texture)
   }
   const handleImageChange = (e) => {
@@ -327,17 +318,15 @@ export default function App() {
     <a className="skip-link" href="#preview">Skip to preview</a>
     <div
       className="app"
-      onPointerDownCapture={(e) => { if (isRangeInput(e.target)) setIsAdjusting(true) }}
+      onPointerDownCapture={(e) => { if (isRangeInput(e.target)) startAdjustment() }}
       onPointerUpCapture={() => setIsAdjusting(false)}
       onPointerCancelCapture={() => setIsAdjusting(false)}
-      onKeyDownCapture={(e) => { if (isRangeInput(e.target)) setIsAdjusting(true) }}
+      onKeyDownCapture={(e) => { if (isRangeInput(e.target)) startAdjustment() }}
       onKeyUpCapture={() => setIsAdjusting(false)}
       onBlurCapture={(e) => { if (isRangeInput(e.target)) setIsAdjusting(false) }}
     >
       <header className="appbar">
-        <span className="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M7 3.5h10v3a3 3 0 0 1 3 3V14H4V9.5a3 3 0 0 1 3-3v-3ZM4 14h16v6H4z" /><path d="M8 17h.01M12 17h.01M16 17h.01" /></svg>
-        </span>
+        <img className="brand-icon" src={`${import.meta.env.BASE_URL}stampie-mark.png`} alt="" />
         <div className="brand-copy">
           <h1>Stampie</h1>
           <p>Turn any image into a stylized stamp print.</p>
@@ -353,34 +342,17 @@ export default function App() {
         )}
         <h2>Design</h2>
         <label className="style-control">
-          <span>Effect<Tip title="Effect" text="Choose None for the original photo or apply one of the print effects." />
-            {hasPhotoTint(p) && <Tip title="Noisy unavailable" text="Noisy works with the original photo look" />}
-          </span>
+          <span>Effect<Tip title="Effect" text="Choose None for the original photo or apply one of the print effects." /></span>
           <select value={p.style} onChange={(e) => changeStyle(e.target.value)}>
             {STYLE_OPTIONS.map((style) => (
-              <option
-                key={style.value}
-                value={style.value}
-                disabled={style.value === 'noisy' && hasPhotoTint(p)}
-                title={style.value === 'noisy' && hasPhotoTint(p) ? 'Noisy works with the original photo look' : undefined}
-              >{style.label}</option>
+              <option key={style.value} value={style.value}>{style.label}</option>
             ))}
           </select>
         </label>
         <label className="chk">
           <input type="checkbox" checked={p.paletteEnabled} onChange={(e) => changePaletteSettings({ paletteEnabled: e.target.checked })} />
-          Palette<Tip title="Palette" text="Apply the selected palette to the stamp paper or tint the photo." />
+          Palette<Tip title="Palette" text="Use the selected palette to fill the line shadow, line highlight, paper and border colours." />
         </label>
-        {p.paletteEnabled && (
-          <label className="style-control">
-            <span>Palette applies to</span>
-            <select value={p.paletteApplies} onChange={(e) => changePaletteSettings({ paletteApplies: e.target.value })}>
-              <option value="paper">Stamp paper only</option>
-              <option value="photo" disabled={p.style === 'none'}>Photo tint</option>
-            </select>
-          </label>
-        )}
-        {notice && <p className="compat-notice" role="status" aria-live="polite">{notice}</p>}
         {p.style !== 'none' && (
           <>
             <Slider label="Effect strength" tip="Blends the selected effect over the original photo. 0 shows the original." k="effectStrength" p={p} set={set} min={0} max={100} />
@@ -416,6 +388,9 @@ export default function App() {
               </select>
             </label>
             <Slider label="Original photo opacity" tip="Controls how strongly the original photo shows beneath the effect." k="originalOpacity" p={p} set={set} min={0} max={100} />
+            {['engraved', 'halftone', 'clean'].includes(p.style) && (
+              <Slider label="Photo tint (colour blend)" tip="Blends colours sampled from the original photo into the effect's line or dot colours." k="tint" p={p} set={set} min={0} max={100} />
+            )}
           </>
         )}
 
@@ -423,11 +398,10 @@ export default function App() {
           <input
             type="checkbox"
             checked={p.texture || p.style === 'noisy'}
-            disabled={p.style === 'noisy' || hasPhotoTint(p)}
-            title={hasPhotoTint(p) ? 'Texture works with the original photo look.' : undefined}
+            disabled={p.style === 'noisy'}
             onChange={(e) => changeTexture(e.target.checked)}
           />
-          Texture<Tip title="Texture" text={hasPhotoTint(p) ? 'Texture works with the original photo look.' : 'Apply seeded grain and paper/ink texture to any effect. Noisy always enables texture.'} />
+          Texture<Tip title="Texture" text="Apply seeded grain and paper/ink texture to any effect. Noisy always enables texture." />
         </label>}
         {p.style !== 'none' && (p.texture || p.style === 'noisy') && (
           <>
@@ -542,25 +516,43 @@ export default function App() {
       </main>
 
       <aside className="panel side right">
-        <h2>Palettes<Tip title="Palettes" text="One-click colour sets. They fill in all the colour pickers below, which you can still adjust." /></h2>
-        <div className="pre">
+        <div className="palette-heading">
+          <h2>Palettes<Tip title="Palettes" text="One-click colour sets. They fill in all the colour pickers below, which you can still adjust." /></h2>
+          <span className="palette-current" aria-live="polite">{p.paletteName}</span>
+        </div>
+        <div className={'pre' + (!p.paletteEnabled ? ' palette-off' : '')}>
           {Object.entries(PALETTES).map(([name, c], i) => (
-            <button key={name} className="pal" style={{ '--i': i }} onClick={() => setP((o) => ({ ...o, c1: c[0], c2: c[1], c3: c[2], c4: c[3], c5: c[2], paperOverride: false }))}>
-              <span className="dots">{c.map((x) => <i key={x} style={{ background: x }} />)}</span>{name}
+            <button
+              key={name}
+              type="button"
+              className="pal"
+              style={{ '--i': i }}
+              aria-pressed={p.paletteName === name}
+              onClick={() => changePaletteSettings({
+                paletteEnabled: true,
+                paletteName: name,
+                c1: c[0],
+                c2: c[1],
+                c3: c[2],
+                c4: c[3],
+                c5: c[2],
+                paperOverride: false,
+              })}
+            >
+              <span className="dots" aria-hidden="true">{c.map((x, index) => <i key={index} style={{ background: x }} />)}</span>
+              <span>{name}</span>
+              {p.paletteName === name && <svg className="palette-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>}
             </button>
           ))}
         </div>
+        {!p.paletteEnabled && <p className="palette-hint">Turn on Palette to use these</p>}
         <div className="cols">
           <ColorField label="Line shadows" tip="Colour of the thickest, darkest parts of the lines (the shadows in your image)." k="c1" p={p} set={set} />
           <ColorField label="Line highlights" tip="Colour of the thinnest, lightest parts of the lines (the highlights). Lines blend between this and the shadow colour." k="c2" p={p} set={set} />
-          <ColorField label="Paper" tip="Colour of the paper behind the photo, inside the stamp." k="c3" p={p} set={set} onChange={(value) => setP((o) => ({ ...o, c3: value, paperOverride: true }))} />
-          <ColorField label="Border paper" tip="Colour of the stamp border only. It does not change the art or the tint." k="c5" p={p} set={set} onChange={(value) => setP((o) => ({ ...o, c5: value, paperOverride: true }))} />
+          <ColorField label="Paper" tip="Colour of the paper behind the photo, inside the stamp." k="c3" p={p} set={set} />
+          <ColorField label="Border paper" tip="Colour of the stamp border only. It does not change the art or the tint." k="c5" p={p} set={set} />
           <ColorField label="Background" tip="Colour behind the whole stamp. It also shows through the perforation holes." k="c4" p={p} set={set} />
         </div>
-        {p.style !== 'none' && p.paletteEnabled && p.paletteApplies === 'photo' && (
-          <Slider label="Photo tint (colour blend)" tip="Blends the photo with colours from the selected palette." k="tint" p={p} set={set} min={0} max={100} />
-        )}
-
         <h2>Text<Tip title="Text" text="Add text to your stamp. Most layouts reserve space around the picture; Inside frame overlays text directly on the artwork." /></h2>
         <div className="opts lay">
           {Object.entries(LAYOUTS).map(([id, l]) => (
