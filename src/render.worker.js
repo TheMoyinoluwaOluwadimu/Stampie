@@ -10,8 +10,7 @@ const pack = ({ canvas, tintSrc, ...rest }) => ({
 self.onmessage = (e) => {
   const { id, bitmap, p } = e.data
   try {
-    // One render does both: the poster is the transparent art laid over the background colour.
-    // Only "transparent paper" needs a second pass, because the poster still shows its paper.
+    // One render builds the transparent stamp art; a second render restores paper when requested.
     const art = render(bitmap, p, true)
     let poster
     if (p.np) poster = render(bitmap, p, false)

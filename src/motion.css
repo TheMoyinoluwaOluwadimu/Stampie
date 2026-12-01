@@ -33,7 +33,7 @@ button:hover:not(:disabled),select:hover,input[type=color]:hover{box-shadow:0 2p
 .pal:hover .dots i:nth-child(4){transform:translateX(4px)}
 .chk input{transition:transform .15s var(--ease)}
 .chk input:active{transform:scale(.85)}
-.dl.ok{background:var(--ac);color:#fff;border-color:var(--ac);animation:pop .4s var(--ease)}
+.dl.ok{background:var(--button-accent);color:var(--on-accent);border-color:var(--button-accent);animation:pop .4s var(--ease)}
 
 /* Rendering: ascii-reveal wraps each preview. The skeleton reserves the space, then the image decodes in. */
 .reveal{display:flex;justify-content:center;width:100%;max-width:100%;border-radius:6px;overflow:hidden;--ascii-accent:var(--ac);--ascii-skeleton:var(--ac)}
@@ -48,13 +48,14 @@ button:hover:not(:disabled),select:hover,input[type=color]:hover{box-shadow:0 2p
 
 /* Help tooltips */
 @keyframes tipin{0%{opacity:0;scale:.55;translate:0 8px}60%{opacity:1}100%{opacity:1;scale:1;translate:0 0}}
-.tip{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;margin-left:6px;border:1px solid var(--bd);border-radius:50%;
-  font:400 9px/1 Georgia,serif;text-transform:none;letter-spacing:0;color:var(--mut);cursor:help;opacity:.7;vertical-align:middle;user-select:none;
+.tip{display:inline-flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;margin-left:8px;border:1px solid var(--md-outline);border-radius:50%;
+  background:var(--md-surface-container-high);font:400 12px/1 Georgia,serif;text-transform:none;letter-spacing:0;color:var(--md-on-surface-variant);cursor:help;opacity:1;vertical-align:middle;user-select:none;
   transition:color .15s,background-color .15s,border-color .15s,opacity .15s}
-.tip:hover,.tip:focus-visible{color:var(--ac);border-color:var(--ac);opacity:1}
-.tip-pop{position:fixed;z-index:100;width:240px;padding:14px 16px;border-radius:14px;background:#413d4b;color:#f1f0f5;
+.tip .info-icon{display:block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tip:hover,.tip:focus-visible{color:var(--md-primary);border-color:var(--md-primary);background:var(--md-primary-container);opacity:1}
+.tip-pop{position:fixed;z-index:100;width:240px;padding:14px 16px;border-radius:14px;background:var(--tip-bg);color:var(--tip-text);
   font:400 13px/1.55 system-ui,sans-serif;text-transform:none;letter-spacing:0;text-align:left;box-shadow:0 10px 28px #0005;pointer-events:none;transform-origin:var(--ax) 100%;animation:tipin .32s cubic-bezier(.34,1.56,.64,1)}
-.tip-pop b{display:block;color:#fff;font-size:14px;font-weight:700;margin-bottom:2px}
-.tip-pop::after{content:"";position:absolute;left:var(--ax);bottom:-6px;width:12px;height:12px;background:#413d4b;border-radius:2px;transform:translateX(-50%) rotate(45deg)}
+.tip-pop b{display:block;color:var(--tip-title);font-size:14px;font-weight:700;margin-bottom:2px}
+.tip-pop::after{content:"";position:absolute;left:var(--ax);bottom:-6px;width:12px;height:12px;background:var(--tip-bg);border-radius:2px;transform:translateX(-50%) rotate(45deg)}
 .tip-pop.down{transform-origin:var(--ax) 0}
 .tip-pop.down::after{bottom:auto;top:-6px}

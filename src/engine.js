@@ -1,4 +1,4 @@
-// Stampie rendering engine: turns an image into an engraved wavy-line print.
+// Stampie rendering engine: composes the original photo with optional print effects.
 // Pure canvas code, no dependencies.
 
 import { TEXT_DEFAULTS, textBands, layoutText, drawText, svgText } from './text.js'
@@ -11,6 +11,15 @@ export const mk = (w, h) => {
 export const W = 1080
 export const H = 1350
 const NB = 32 // number of colour steps between shadow and highlight
+const NOISE_SEED_DEFAULT = 372918475
+
+export const STYLE_OPTIONS = [
+  { value: 'none', label: 'None' },
+  { value: 'engraved', label: 'Engraved' },
+  { value: 'halftone', label: 'Halftone' },
+  { value: 'noisy', label: 'Noisy' },
+  { value: 'clean', label: 'Clean' },
+]
 
 export const PALETTES = {
   'Midnight blue': ['#0b3fd0', '#4d82ff', '#f4f1e8', '#0a1020'],
@@ -21,8 +30,13 @@ export const PALETTES = {
 }
 
 export const DEFAULTS = {
+  style: 'none',
   c1: '#0f3fa8', c2: '#4a74d4', c3: '#f7f4ee', c4: '#1250c8', c5: '#f7f4ee',
   tint: 12, sp: 3.5, wt: 100, dt: 60, am: 5, fr: 70, tl: 30, wp: 70, an: 0,
+  dotSize: 70, dotSpacing: 40, dotShape: 'round', halftoneContrast: 50,
+  texture: false, grainAmount: 32, grainSize: 40, inkRoughness: 24, paperTexture: 28, noiseSeed: NOISE_SEED_DEFAULT,
+  paletteEnabled: false, paletteApplies: 'paper', paperOverride: false,
+  effectStrength: 100, blendMode: 'multiply', noiseBlendMode: 'overlay', effectColor: 'auto', originalOpacity: 100,
   br: 0, co: 130, inv: false, frame: true, quality: 2, np: false, cs: 'wave',
   ...TEXT_DEFAULTS,
 }
@@ -31,6 +45,162 @@ const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t)
 const f = (n) => Math.round(n * 10) / 10
 const hx = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')
+const textureEnabled = (p) => p.texture || p.style === 'noisy'
+const noiseSeed = (p, salt = 0) => ((Number.isFinite(p.noiseSeed) ? p.noiseSeed : NOISE_SEED_DEFAULT) ^ salt) >>> 0
+const effectInk = (p, dark, light, tone) => {
+  if (p.effectColor === 'black') return '#000000'
+  if (p.effectColor === 'white') return '#ffffff'
+  if (p.effectColor === 'palette-shadow') return p.c1
+  const color = mix(dark, light, tone)
+  const neutral = color[0] * 0.299 + color[1] * 0.587 + color[2] * 0.114
+  return hx([neutral, neutral, neutral])
+}
+
+function seededRandom(seed) {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6D2B79F5) | 0
+    let value = state
+    value = Math.imul(value ^ (value >>> 15), value | 1)
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61)
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function drawPaperTexture(ctx, rect, color, amount, grainSize, seed) {
+  const strength = amount / 100
+  if (strength <= 0) return
+  const [x, y, w, h] = rect
+  const random = seededRandom(seed)
+  const paper = hex(color)
+  const lum = (paper[0] * 0.299 + paper[1] * 0.587 + paper[2] * 0.114) / 255
+  const fleck = lum > 0.5 ? [18, 16, 14] : [255, 250, 235]
+  const grain = grainSize / 100
+  const count = Math.round(w * h * strength * 0.008)
+  ctx.save()
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip()
+  for (let i = 0; i < count; i++) {
+    const px = x + random() * w, py = y + random() * h
+    const colorMix = 0.08 + random() * 0.22
+    ctx.fillStyle = hx(mix(paper, fleck, colorMix))
+    ctx.globalAlpha = strength * (0.08 + random() * 0.18)
+    if (random() < 0.24) {
+      const length = 0.8 + grain * (2 + random() * 5)
+      const thickness = 0.15 + grain * 0.45
+      ctx.save()
+      ctx.translate(px, py); ctx.rotate(random() * Math.PI)
+      ctx.fillRect(-length / 2, -thickness / 2, length, thickness)
+      ctx.restore()
+    } else {
+      const radius = 0.12 + grain * random() * 0.8
+      ctx.beginPath(); ctx.arc(px, py, radius, 0, Math.PI * 2); ctx.fill()
+    }
+  }
+  ctx.restore()
+}
+
+function drawPaperEdgeRoughness(ctx, bounds, meta, amount, grainSize, seed) {
+  const strength = amount / 100
+  if (strength <= 0 || (!meta.fm && meta.bt + meta.bb === 0)) return
+  const [x, y, w, h] = bounds
+  const random = seededRandom(seed)
+  const count = Math.round((w + h) * strength * 0.12)
+  const radius = 0.2 + (grainSize / 100) * 0.8
+  ctx.save()
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip()
+  for (let i = 0; i < count; i++) {
+    let px, py
+    const edge = Math.floor(random() * 4)
+    if (edge < 2) {
+      px = x + random() * w
+      py = edge === 0 ? y + random() * 2 : y + h - random() * 2
+    } else {
+      px = edge === 2 ? x + random() * 2 : x + w - random() * 2
+      py = y + random() * h
+    }
+    if (px >= meta.ox && px <= meta.ox + meta.w && py >= meta.oy && py <= meta.oy + meta.h2) continue
+    ctx.fillStyle = random() < 0.5 ? '#171411' : '#fff'
+    ctx.globalAlpha = strength * (0.04 + random() * 0.08)
+    ctx.beginPath(); ctx.arc(px, py, radius * (0.5 + random()), 0, Math.PI * 2); ctx.fill()
+  }
+  ctx.restore()
+}
+
+function noiseBias(p, amount) {
+  const strength = Math.max(0, Math.min(100, amount)) / 100
+  if (p.effectColor === 'black') return -strength * 38
+  if (p.effectColor === 'white') return strength * 38
+  if (p.effectColor === 'palette-shadow') {
+    const color = hex(p.c1)
+    const luminance = (color[0] * 0.299 + color[1] * 0.587 + color[2] * 0.114) / 255
+    return (luminance - 0.5) * strength * 76
+  }
+  return 0
+}
+
+function drawDust(ctx, rect, p, seed) {
+  const strength = Math.max(0, Math.min(100, p.paperTexture)) / 100
+  if (strength <= 0) return
+  const [x, y, w, h] = rect
+  const random = seededRandom(seed)
+  const grain = Math.max(0, Math.min(100, p.grainSize)) / 100
+  const bias = noiseBias(p, 100)
+  const lightChance = Math.max(0.1, Math.min(0.9, 0.5 + bias / 128))
+  const count = Math.round(w * h * strength * 0.003)
+  for (let i = 0; i < count; i++) {
+    const px = x + random() * w, py = y + random() * h
+    ctx.fillStyle = random() < lightChance ? '#fff' : '#000'
+    ctx.globalAlpha = strength * 0.65
+    if (random() < 0.22) {
+      const length = 0.6 + grain * (1 + random() * 3)
+      const thickness = 0.12 + grain * 0.3
+      ctx.save()
+      ctx.translate(px, py); ctx.rotate(random() * Math.PI)
+      ctx.fillRect(-length / 2, -thickness / 2, length, thickness)
+      ctx.restore()
+    } else {
+      const radius = 0.12 + grain * random() * 0.55
+      ctx.beginPath(); ctx.arc(px, py, radius, 0, Math.PI * 2); ctx.fill()
+    }
+  }
+}
+
+function createNoiseLayer(meta, p, includeDust = false) {
+  const S = p.quality
+  const canvas = mk(W * S, H * S)
+  const ctx = canvas.getContext('2d')
+  const grainAmount = Math.max(0, Math.min(100, p.grainAmount))
+  const grainSize = Math.max(0, Math.min(100, p.grainSize))
+  const blockSize = Math.max(1, Math.round(1 + grainSize * 0.19))
+  const columns = Math.max(1, Math.ceil(meta.w / blockSize))
+  const rows = Math.max(1, Math.ceil(meta.h2 / blockSize))
+  const noise = mk(columns, rows)
+  const noiseCtx = noise.getContext('2d')
+  const image = noiseCtx.createImageData(columns, rows)
+  const random = seededRandom(noiseSeed(p, 0x6A09E667))
+  const contrast = grainAmount / 100
+  const amplitude = contrast * 127.5
+  const center = 128 + noiseBias(p, grainAmount)
+  const alpha = grainAmount > 0 ? 255 : 0
+  for (let i = 0; i < columns * rows; i++) {
+    const value = Math.max(0, Math.min(255, Math.round(center + (random() * 2 - 1) * amplitude)))
+    const offset = i * 4
+    image.data[offset] = value
+    image.data[offset + 1] = value
+    image.data[offset + 2] = value
+    image.data[offset + 3] = alpha
+  }
+  noiseCtx.putImageData(image, 0, 0)
+
+  ctx.save()
+  ctx.setTransform(S, 0, 0, S, 0, 0)
+  ctx.beginPath(); ctx.rect(meta.ox, meta.oy, meta.w, meta.h2); ctx.clip()
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(noise, 0, 0, columns, rows, meta.ox, meta.oy, meta.w, meta.h2)
+  if (includeDust) drawDust(ctx, [meta.ox, meta.oy, meta.w, meta.h2], p, noiseSeed(p, 0xB5297A4D))
+  ctx.restore()
+  return canvas
+}
 
 function blur(a, w, h, r) {
   const o = new Float32Array(a.length), t = new Float32Array(a.length)
@@ -57,13 +227,26 @@ function blur(a, w, h, r) {
   return o
 }
 
+function getGeometry(img, p) {
+  const fm = p.frame, m = fm ? 46 : 0, mx = fm ? 600 : 920
+  const { bt, bb } = textBands(p, m)
+  const scale = Math.min(mx / img.width, (fm ? 780 : 1200) / img.height)
+  const w = Math.round(img.width * scale), h0 = Math.round(img.height * scale)
+  const h2 = Math.max(Math.round(h0 * 0.45), h0 - bt - bb)
+  const ox = Math.round((W - w) / 2)
+  const oy = Math.round((H - (h2 + 2 * m + bt + bb)) / 2) + m + bt
+  const bounds = [ox - m, oy - m - bt, w + 2 * m, h2 + 2 * m + bt + bb]
+  const meta = { ox, oy, w, h2, m, fm, bt, bb, tint: p.tint / 100, a: (p.an * Math.PI) / 180 }
+  return { meta, bounds }
+}
+
 /**
  * Render the effect.
  * @param img HTMLImageElement
  * @param p params (see DEFAULTS)
  * @param transparent when true the background is transparent and perforations are punched out
  */
-export function render(img, p, transparent) {
+function renderEngraved(img, p, transparent) {
   const S = p.quality
   const cv = mk(W * S, H * S)
   const ctx = cv.getContext('2d', { willReadFrequently: true })
@@ -71,24 +254,21 @@ export function render(img, p, transparent) {
   const s = hex(p.c1), h = hex(p.c2)
   if (!transparent) { ctx.fillStyle = p.c4; ctx.fillRect(0, 0, W, H) }
 
-  const fm = p.frame, m = fm ? 46 : 0, mx = fm ? 600 : 920
-  const { bt, bb } = textBands(p, m) // extra paper reserved for text above/below the art
-  // The stamp keeps the same width with or without text. Text only takes height, so the picture
-  // is cropped (centred) to the shorter art box instead of being scaled down.
-  const k = Math.min(mx / img.width, (fm ? 780 : 1200) / img.height)
-  const w = Math.round(img.width * k), h0 = Math.round(img.height * k)
-  const h2 = Math.max(Math.round(h0 * 0.45), h0 - bt - bb)
-  const ox = Math.round((W - w) / 2)
-  const oy = Math.round((H - (h2 + 2 * m + bt + bb)) / 2) + m + bt
-  const bounds = [ox - m, oy - m - bt, w + 2 * m, h2 + 2 * m + bt + bb]
-  const meta = { ox, oy, w, h2, m, fm, bt, bb, tint: p.tint / 100, a: (p.an * Math.PI) / 180 }
+  const { meta, bounds } = getGeometry(img, p)
+  const { ox, oy, w, h2, fm, bt, bb } = meta
 
   const noPaper = transparent && p.np
-  if ((fm || bt + bb > 0) && !noPaper) { ctx.fillStyle = p.c5; ctx.fillRect(...bounds) }
-  if (!noPaper) { ctx.fillStyle = p.c3; ctx.fillRect(ox, oy, w, h2) }
+  if ((fm || bt + bb > 0) && !noPaper) {
+    ctx.fillStyle = p.c5; ctx.fillRect(...bounds)
+    if (textureEnabled(p)) drawPaperTexture(ctx, bounds, p.c5, p.paperTexture, p.grainSize, noiseSeed(p, 0xC5A11))
+  }
+  if (!noPaper) {
+    ctx.fillStyle = p.c3; ctx.fillRect(ox, oy, w, h2)
+    if (textureEnabled(p)) drawPaperTexture(ctx, [ox, oy, w, h2], p.c3, p.paperTexture, p.grainSize, noiseSeed(p, 0xC3A11))
+  }
 
   // Luminance map at render resolution
-  const nw = w * S, nh = h2 * S
+  const nw = Math.max(1, Math.round(w * S)), nh = Math.max(1, Math.round(h2 * S))
   const t = mk(nw, nh)
   const tc = t.getContext('2d')
   const cover = Math.max(nw / img.width, nh / img.height)
@@ -161,13 +341,13 @@ export function render(img, p, transparent) {
     }
     close()
   }
+  const colored = []
   ctx.save()
   ctx.beginPath(); ctx.rect(ox, oy, w, h2); ctx.clip()
   ctx.translate(ox + w / 2, oy + h2 / 2); ctx.rotate(a)
-  const colored = []
   paths.forEach((d2, b) => {
     if (!d2) return
-    const col = hx(mix(s, h, b / (NB - 1)))
+    const col = effectInk(p, s, h, b / (NB - 1))
     colored.push([col, d2])
     ctx.fillStyle = col
     ctx.fill(new Path2D(d2))
@@ -176,19 +356,266 @@ export function render(img, p, transparent) {
 
   // Text
   const text = layoutText(ctx, p, meta, bounds)
-  drawText(ctx, text)
+  if (p.drawLabels !== false) drawText(ctx, text)
 
-  // Perforations
-  if (fm) {
-    if (transparent) ctx.globalCompositeOperation = 'destination-out'
-    ctx.fillStyle = p.c4
-    const st = 26, [x0, y0, ww, hh] = bounds
-    const nx = Math.round(ww / st), ny = Math.round(hh / st)
-    for (let i = 0; i <= nx; i++) { const x = x0 + (i * ww) / nx; for (const y of [y0, y0 + hh]) { ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.fill() } }
-    for (let i = 0; i <= ny; i++) { const y = y0 + (i * hh) / ny; for (const x of [x0, x0 + ww]) { ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.fill() } }
-    ctx.globalCompositeOperation = 'source-over'
-  }
   return { canvas: cv, bounds, meta, paths: colored, tint: tintURL, tintSrc, S, text }
+}
+
+function halftoneDotPath(shape, x, y, r) {
+  const left = f(x - r), right = f(x + r), top = f(y - r), bottom = f(y + r)
+  if (shape === 'square') return `M${left} ${top}L${right} ${top}L${right} ${bottom}L${left} ${bottom}Z`
+  if (shape === 'diamond') return `M${f(x)} ${top}L${right} ${f(y)}L${f(x)} ${bottom}L${left} ${f(y)}Z`
+  if (shape === 'line') {
+    const halfHeight = f(Math.max(0.35, r * 0.3))
+    return `M${left} ${f(y - halfHeight)}L${right} ${f(y - halfHeight)}L${right} ${f(y + halfHeight)}L${left} ${f(y + halfHeight)}Z`
+  }
+  return `M${left} ${f(y)}A${f(r)} ${f(r)} 0 1 0 ${right} ${f(y)}A${f(r)} ${f(r)} 0 1 0 ${left} ${f(y)}Z`
+}
+
+function renderHalftone(img, p, transparent) {
+  const S = p.quality
+  const cv = mk(W * S, H * S)
+  const ctx = cv.getContext('2d')
+  ctx.setTransform(S, 0, 0, S, 0, 0)
+  const shadow = hex(p.c1), highlight = hex(p.c2)
+  if (!transparent) { ctx.fillStyle = p.c4; ctx.fillRect(0, 0, W, H) }
+
+  const { meta, bounds } = getGeometry(img, p)
+  const { ox, oy, w, h2, fm, bt, bb } = meta
+  const angle = meta.a
+
+  const noPaper = transparent && p.np
+  if ((fm || bt + bb > 0) && !noPaper) {
+    ctx.fillStyle = p.c5; ctx.fillRect(...bounds)
+    if (textureEnabled(p)) drawPaperTexture(ctx, bounds, p.c5, p.paperTexture, p.grainSize, noiseSeed(p, 0xC5A11))
+  }
+  if (!noPaper) {
+    ctx.fillStyle = p.c3; ctx.fillRect(ox, oy, w, h2)
+    if (textureEnabled(p)) drawPaperTexture(ctx, [ox, oy, w, h2], p.c3, p.paperTexture, p.grainSize, noiseSeed(p, 0xC3A11))
+  }
+
+  const nw = Math.max(1, Math.round(w * S)), nh = Math.max(1, Math.round(h2 * S))
+  const t = mk(nw, nh)
+  const tc = t.getContext('2d', { willReadFrequently: true })
+  const cover = Math.max(nw / img.width, nh / img.height)
+  const sw = nw / cover, sh = nh / cover
+  tc.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, nw, nh)
+  const pixels = tc.getImageData(0, 0, nw, nh).data
+  const luminance = new Float32Array(nw * nh)
+  for (let i = 0; i < luminance.length; i++) {
+    luminance[i] = (0.299 * pixels[i * 4] + 0.587 * pixels[i * 4 + 1] + 0.114 * pixels[i * 4 + 2]) / 255
+  }
+  const contrast = p.halftoneContrast / 50
+  const brightness = p.br / 100
+  for (let i = 0; i < luminance.length; i++) {
+    let value = (luminance[i] - 0.5) * contrast + 0.5 + brightness
+    value = value < 0 ? 0 : value > 1 ? 1 : value
+    luminance[i] = p.inv ? 1 - value : value
+  }
+
+  const dotSize = p.dotSize / 100
+  const spacing = 4 + p.dotSpacing * 0.18
+  const maxRadius = spacing * dotSize / 2
+  const shape = ['round', 'square', 'diamond', 'line'].includes(p.dotShape) ? p.dotShape : 'round'
+  const cos = Math.cos(angle), sin = Math.sin(angle)
+  const extent = Math.hypot(w, h2) / 2 + spacing
+  const dotPaths = Array.from({ length: NB }, () => [])
+  for (let v = -extent; v <= extent; v += spacing) {
+    for (let u = -extent; u <= extent; u += spacing) {
+      const x = u * cos - v * sin + w / 2
+      const y = u * sin + v * cos + h2 / 2
+      if (x < 0 || y < 0 || x >= w || y >= h2 || dotSize <= 0) continue
+      const ix = Math.min(nw - 1, Math.max(0, Math.floor(x * S)))
+      const iy = Math.min(nh - 1, Math.max(0, Math.floor(y * S)))
+      const value = luminance[iy * nw + ix]
+      const radius = Math.max(0.4, maxRadius * Math.pow(1 - value, 0.9))
+      const tone = Math.round(value * (NB - 1))
+      dotPaths[tone].push(halftoneDotPath(shape, u, v, radius))
+    }
+  }
+
+  const colored = []
+  ctx.save()
+  ctx.beginPath(); ctx.rect(ox, oy, w, h2); ctx.clip()
+  ctx.translate(ox + w / 2, oy + h2 / 2); ctx.rotate(angle)
+  dotPaths.forEach((parts, tone) => {
+    if (!parts.length) return
+    const path = parts.join('')
+    const color = effectInk(p, shadow, highlight, tone / (NB - 1))
+    colored.push([color, path])
+    ctx.fillStyle = color
+    ctx.fill(new Path2D(path))
+  })
+  ctx.restore()
+
+  const text = layoutText(ctx, p, meta, bounds)
+  if (p.drawLabels !== false) drawText(ctx, text)
+  return { canvas: cv, bounds, meta, paths: colored, tint: null, tintSrc: null, S, text }
+}
+
+function renderNoisy(img, p) {
+  const { meta, bounds } = getGeometry(img, p)
+  const canvas = mk(W * p.quality, H * p.quality)
+  const grainLayer = createNoiseLayer(meta, p, true)
+  return {
+    canvas,
+    grainLayer,
+    bounds,
+    meta,
+    paths: [],
+    tint: null,
+    tintSrc: null,
+    S: p.quality,
+    textured: p.grainAmount > 0 || p.paperTexture > 0 || p.inkRoughness > 0,
+  }
+}
+
+function renderClean(img, p, transparent) {
+  return renderEngraved(img, p, transparent)
+}
+
+function drawPerforations(res, p, transparent) {
+  if (!res.meta.fm) return
+  const ctx = res.canvas.getContext('2d')
+  ctx.save()
+  ctx.setTransform(res.S, 0, 0, res.S, 0, 0)
+  ctx.fillStyle = p.c4
+  if (transparent) ctx.globalCompositeOperation = 'destination-out'
+  const st = 26, [x0, y0, ww, hh] = res.bounds
+  const nx = Math.round(ww / st), ny = Math.round(hh / st)
+  for (let i = 0; i <= nx; i++) { const x = x0 + (i * ww) / nx; for (const y of [y0, y0 + hh]) { ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.fill() } }
+  for (let i = 0; i <= ny; i++) { const y = y0 + (i * hh) / ny; for (const x of [x0, x0 + ww]) { ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.fill() } }
+  ctx.restore()
+}
+
+const RENDERERS = {
+  engraved: renderEngraved,
+  halftone: renderHalftone,
+  noisy: renderNoisy,
+  clean: renderClean,
+}
+
+const PAPER_CREAM = '#f7f4ee'
+
+function paperColors(p) {
+  if (p.paperOverride || (p.paletteEnabled && p.paletteApplies === 'paper')) return { paper: p.c3, border: p.c5 }
+  return { paper: PAPER_CREAM, border: PAPER_CREAM }
+}
+
+function drawPhotoTint(ctx, img, p, meta, S) {
+  if (!p.paletteEnabled || p.paletteApplies !== 'photo' || p.style === 'none' || p.style === 'noisy' || p.tint <= 0) return
+  const nw = Math.max(1, Math.round(meta.w * S)), nh = Math.max(1, Math.round(meta.h2 * S))
+  const tint = mk(nw, nh)
+  const tintCtx = tint.getContext('2d', { willReadFrequently: true })
+  const cover = Math.max(nw / img.width, nh / img.height)
+  const sw = nw / cover, sh = nh / cover
+  tintCtx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, nw, nh)
+  const image = tintCtx.getImageData(0, 0, nw, nh)
+  const dark = hex(p.c1), light = hex(p.c2)
+  const contrast = p.style === 'halftone' ? p.halftoneContrast / 50 : p.co / 100
+  for (let i = 0; i < image.data.length; i += 4) {
+    let value = (0.299 * image.data[i] + 0.587 * image.data[i + 1] + 0.114 * image.data[i + 2]) / 255
+    value = Math.max(0, Math.min(1, (value - 0.5) * contrast + 0.5 + p.br / 100))
+    if (p.inv) value = 1 - value
+    const color = mix(dark, light, value)
+    image.data[i] = color[0]
+    image.data[i + 1] = color[1]
+    image.data[i + 2] = color[2]
+  }
+  tintCtx.putImageData(image, 0, 0)
+  ctx.save()
+  ctx.globalAlpha = (p.tint / 100) * (p.originalOpacity / 100)
+  ctx.drawImage(tint, meta.ox, meta.oy, meta.w, meta.h2)
+  ctx.restore()
+}
+
+function renderBase(img, p, transparent, meta, bounds, S) {
+  const canvas = mk(W * S, H * S)
+  const ctx = canvas.getContext('2d')
+  ctx.setTransform(S, 0, 0, S, 0, 0)
+  if (!transparent) { ctx.fillStyle = p.c4; ctx.fillRect(0, 0, W, H) }
+
+  const { paper, border } = paperColors(p)
+  const noPaper = transparent && p.np
+  const paperTextureEnabled = p.style !== 'none' && p.effectStrength > 0 && textureEnabled(p)
+  if ((meta.fm || meta.bt + meta.bb > 0) && !noPaper) {
+    ctx.fillStyle = border
+    ctx.fillRect(...bounds)
+    if (paperTextureEnabled) drawPaperTexture(ctx, bounds, border, p.paperTexture, p.grainSize, noiseSeed(p, 0xC5A11))
+  }
+  if (!noPaper) {
+    ctx.fillStyle = paper
+    ctx.fillRect(meta.ox, meta.oy, meta.w, meta.h2)
+    if (paperTextureEnabled) drawPaperTexture(ctx, [meta.ox, meta.oy, meta.w, meta.h2], paper, p.paperTexture, p.grainSize, noiseSeed(p, 0xC3A11))
+  }
+  if (!noPaper && paperTextureEnabled) drawPaperEdgeRoughness(ctx, bounds, meta, p.inkRoughness, p.grainSize, noiseSeed(p, 0xD57A))
+
+  const opacity = p.style === 'none' ? 1 : Math.max(0, Math.min(100, p.originalOpacity)) / 100
+  const nw = Math.max(1, Math.round(meta.w * S)), nh = Math.max(1, Math.round(meta.h2 * S))
+  const cover = Math.max(nw / img.width, nh / img.height)
+  const sw = nw / cover, sh = nh / cover
+  ctx.globalAlpha = opacity
+  ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, meta.ox, meta.oy, meta.w, meta.h2)
+  ctx.globalAlpha = 1
+  drawPhotoTint(ctx, img, p, meta, S)
+  return { canvas, bounds, meta, S }
+}
+
+function renderEffectLayer(img, p) {
+  const renderer = Object.prototype.hasOwnProperty.call(RENDERERS, p.style) ? RENDERERS[p.style] : renderEngraved
+  const effectParams = { ...p, np: true, tint: 0, drawLabels: false }
+  const res = renderer(img, effectParams, true)
+  if (p.style !== 'noisy' && p.texture && p.grainAmount > 0) {
+    res.grainLayer = createNoiseLayer(res.meta, p)
+  }
+  res.textured = textureEnabled(p) && (p.grainAmount > 0 || p.inkRoughness > 0 || p.paperTexture > 0)
+  return res
+}
+
+export function render(img, p, transparent) {
+  const geometry = getGeometry(img, p)
+  const S = p.quality
+  const strength = Math.max(0, Math.min(100, p.effectStrength)) / 100
+  const base = renderBase(img, p, transparent, geometry.meta, geometry.bounds, S)
+  const effect = p.style === 'none' || strength === 0 ? null : renderEffectLayer(img, p)
+  if (effect && p.style !== 'noisy') {
+    const ctx = base.canvas.getContext('2d')
+    ctx.save()
+    ctx.setTransform(S, 0, 0, S, 0, 0)
+    ctx.globalAlpha = strength
+    ctx.globalCompositeOperation = {
+      multiply: 'multiply',
+      overlay: 'overlay',
+      'soft-light': 'soft-light',
+      screen: 'screen',
+      normal: 'source-over',
+    }[p.blendMode] || 'multiply'
+    ctx.drawImage(effect.canvas, 0, 0, W, H)
+    ctx.restore()
+  }
+  if (effect && effect.grainLayer) {
+    const ctx = base.canvas.getContext('2d')
+    ctx.save()
+    ctx.setTransform(S, 0, 0, S, 0, 0)
+    ctx.globalAlpha = strength
+    ctx.globalCompositeOperation = p.style === 'noisy' && p.noiseBlendMode === 'soft-light' ? 'soft-light' : 'overlay'
+    ctx.drawImage(effect.grainLayer, 0, 0, W, H)
+    ctx.restore()
+  }
+
+  const res = {
+    ...base,
+    paths: effect ? effect.paths : [],
+    tint: null,
+    tintSrc: null,
+    text: layoutText(base.canvas.getContext('2d'), p, geometry.meta, geometry.bounds),
+    textured: !!(effect && (effect.textured || (textureEnabled(p) && p.paperTexture > 0))),
+    rasterized: true,
+  }
+  const ctx = res.canvas.getContext('2d')
+  drawText(ctx, res.text)
+  drawPerforations(res, p, transparent)
+  return res
 }
 
 /** Crop a transparent render to just the stamp. */
@@ -199,8 +626,28 @@ export function cropArt(res) {
   return c
 }
 
-/** Build a true vector SVG from a transparent render. */
-export function buildSVG(res, p, poster) {
+/** Build SVG output, embedding the raster composite when required. */
+export function buildSVG(res, p, poster, posterCanvas, artCrop) {
+  if (res.textured || res.rasterized) {
+    const [x, y, width, height] = res.bounds
+    let image, imageX, imageY, imageWidth, imageHeight
+    if (poster) {
+      image = posterCanvas
+      if (!image) {
+        image = mk(W * res.S, H * res.S)
+        const ctx = image.getContext('2d')
+        ctx.fillStyle = p.c4; ctx.fillRect(0, 0, image.width, image.height)
+        ctx.drawImage(res.canvas, 0, 0)
+      }
+      imageX = 0; imageY = 0; imageWidth = W; imageHeight = H
+    } else {
+      image = artCrop || cropArt(res)
+      imageX = x; imageY = y; imageWidth = width; imageHeight = height
+    }
+    const viewBox = poster ? [0, 0, W, H] : res.bounds
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox.join(' ')}" width="${viewBox[2]}" height="${viewBox[3]}">` +
+      `<image x="${imageX}" y="${imageY}" width="${imageWidth}" height="${imageHeight}" href="${image.toDataURL('image/png')}"/></svg>`
+  }
   const { meta: M, bounds: BX, paths, tint, text } = res
   let holes = ''
   if (M.fm) {
